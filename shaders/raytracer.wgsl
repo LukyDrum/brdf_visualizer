@@ -39,6 +39,7 @@ override wg_y: u32 = 8u;
 const MAX_BOUNCES: u32 = 5u;
 const SKY_COLOR: vec3<f32> = vec3<f32>(0.08, 0.10, 0.15);
 const LIGHT_INTENSITY: vec3<f32> = vec3<f32>(2.0);
+const LIGHT_RADIUS: f32 = 0.25;
 
 const STRIDE_PATTERN_2 = array<u32, 4>(1, 2, 0, 3);
 const STRIDE_PATTERN_4 = array<u32, 16>(
@@ -149,15 +150,13 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
         let sph_v = dir_to_spherical(view_dir, frame);
 
         // Direct light
-        let to_light = rt_data.light_position - hit_point;
-        let light_dist = length(to_light);
-        let to_light_dir = to_light / light_dist;
-        let cos_theta_l = dot(to_light_dir, hit_normal);
+        let light = sample_area_light(hit_point, rt_data.light_position, LIGHT_RADIUS, rng);
+        let cos_theta_l = dot(light.dir, hit_normal);
 
-        if cos_theta_l > 0.0 && !is_occluded(safe_origin, to_light_dir, light_dist) {
-            let sph_l = dir_to_spherical(to_light_dir, frame);
+        if cos_theta_l > 0.0 && !is_occluded(safe_origin, light.dir, light.dist) {
+            let sph_l = dir_to_spherical(light.dir, frame);
             let fr_direct = lookup_brdf_val(sph_l.x, sph_l.y, sph_v.x, sph_v.y);
-            let attenuation = LIGHT_INTENSITY / max(light_dist * light_dist, 0.25);
+            let attenuation = LIGHT_INTENSITY / max(light.dist * light.dist, 0.25);
 
             var direct = throughput * fr_direct * cos_theta_l * attenuation;
             if bounce > 0u {
@@ -290,4 +289,28 @@ fn trace_bvh(ray: Ray, out_face_idx: ptr<function, u32>) -> RayFaceHit {
     }
 
     return closest_hit;
+}
+
+struct LightSample {
+    dir: vec3<f32>,
+    dist: f32,
+};
+
+fn sample_area_light(
+    hit_point: vec3<f32>,
+    light_pos: vec3<f32>,
+    radius: f32,
+    rng: ptr<function, u32>,
+) -> LightSample {
+    let to_center = light_pos - hit_point;
+    let light_frame = make_tangent_frame(normalize(to_center), vec3<f32>(1.0, 0.0, 0.0));
+    let disk_r = radius * sqrt(rand_f32(rng));
+    let disk_phi = 2.0 * PI * rand_f32(rng);
+    let sample_pos = light_pos
+        + light_frame.t * (disk_r * cos(disk_phi))
+        + light_frame.b * (disk_r * sin(disk_phi));
+
+    let to_light = sample_pos - hit_point;
+    let dist = length(to_light);
+    return LightSample(to_light / dist, dist);
 }
