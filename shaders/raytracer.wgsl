@@ -26,7 +26,7 @@ struct BvhNode {
 
 @group(0) @binding(0) var<uniform> rt_data: RtData;
 @group(0) @binding(1) var<uniform> camera: Camera;
-@group(0) @binding(2) var output_tex: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(2) var output_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(3) var<storage, read> faces: array<Face>;
 @group(0) @binding(4) var<storage, read_write> accum_buffer: array<vec4<f32>>;
 @group(0) @binding(5) var brdf_tex: texture_2d_array<f32>;
@@ -94,8 +94,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let accumulated = mix(prev.rgb, new_sample, 1.0 / sample_count);
     accum_buffer[pixel_idx] = vec4<f32>(accumulated, sample_count);
 
-    let display_color = aces_tonemap(accumulated);
-    textureStore(output_tex, vec2<i32>(pixel), vec4<f32>(display_color, 1.0));
+    textureStore(output_tex, vec2<i32>(pixel), vec4<f32>(accumulated, 1.0));
 }
 
 fn generate_ray(pixel: vec2<u32>, resolution: vec2<f32>, jitter: vec2<f32>) -> Ray {
@@ -204,15 +203,6 @@ fn is_occluded(origin: vec3<f32>, dir: vec3<f32>, max_dist: f32) -> bool {
     }
 
     return false;
-}
-
-fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // Branchless slab test: returns distance to AABB entry, or 1e30 if missed
