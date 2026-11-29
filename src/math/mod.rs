@@ -1,10 +1,10 @@
 mod aabb;
-mod vec4;
 mod triangle;
+mod vec4;
 
-pub use vec4::Vec4;
 pub use aabb::Aabb;
 pub use triangle::Triangle;
+pub use vec4::Vec4;
 
 macro_rules! min {
     ($a:expr, $($b:expr),+) => {

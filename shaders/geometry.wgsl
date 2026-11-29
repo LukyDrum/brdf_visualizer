@@ -14,7 +14,6 @@ struct Face {
 
 struct RayFaceHit {
     is_hit: bool,
-    point: vec3<f32>,
     weights: vec2<f32>,
     distance: f32,
 }
@@ -22,7 +21,6 @@ struct RayFaceHit {
 const EPSILON = 0.000001;
 const NO_RAY_HIT = RayFaceHit(
     false,
-    vec3<f32>(0.0, 0.0, 0.0),
     vec2<f32>(0.0, 0.0),
     100000000000.0,
 );
@@ -60,12 +58,8 @@ fn ray_face_hit(
     let t = inv_det * dot(e2, s_cross_e1);
 
     if t > EPSILON {
-        // ray intersection
-        let intersection_point = ray.origin + ray.direction * t;
-
         return RayFaceHit(
             true,
-            intersection_point,
             vec2<f32>(u, v),
             abs(t),
         );

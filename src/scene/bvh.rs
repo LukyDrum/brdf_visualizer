@@ -1,5 +1,5 @@
 use crate::{
-    math::{Aabb, Triangle, Vec4},
+    math::{Aabb, Triangle},
     scene::Face,
 };
 
@@ -34,14 +34,21 @@ impl BvhNode {
         }
     }
 
-    pub fn build(faces: Vec<Face>) -> Self {
+    pub fn build(mut faces: Vec<Face>) -> Self {
+        Self::build_slice(&mut faces)
+    }
+
+    pub fn build_slice(faces: &mut [Face]) -> Self {
         let bounds = faces.iter().fold(Aabb::default(), |bounds, face| {
             bounds.merge(Triangle(face.triangle).aabb())
         });
 
         // Small enough to be a leaf
         if faces.len() <= Self::MAX_FACES_PER_LEAF {
-            return Self::Leaf { faces, bounds };
+            return Self::Leaf {
+                faces: faces.to_vec(),
+                bounds,
+            };
         }
 
         // Bound over the centers of the triangles
@@ -51,121 +58,127 @@ impl BvhNode {
 
         // Find in which axis is the box the biggest
         let range = centers_bounds.max - centers_bounds.min;
-
-        let mut axis = Axis::X;
-        if range.y > range.x {
-            axis = Axis::Y;
-        }
-        if range.z > range.x && range.z > range.y {
-            axis = Axis::Z;
-        }
-
-        let (axis_len, axis_start) = match axis {
-            Axis::X => (range.x, centers_bounds.min.x),
-            Axis::Y => (range.y, centers_bounds.min.y),
-            Axis::Z => (range.z, centers_bounds.min.z),
-        };
-
         // Collapse very small range into a leaf node
-        if range.length() < 0.01 {
-            return Self::Leaf { faces, bounds };
-        }
-
-        // Init bins and create a helper closure
-        let mut bins = [Bin::default(); Self::BINS_COUNT];
-        let bin_width = axis_len / Self::BINS_COUNT as f32;
-        let center_to_bin_index = |center: Vec4| {
-            let axis_position = match axis {
-                Axis::X => center.x,
-                Axis::Y => center.y,
-                Axis::Z => center.z,
-            };
-            let in_range_position = axis_position - axis_start;
-
-            // A little clamp just to handle some small overflows of the range
-            ((in_range_position / bin_width).floor() as usize).clamp(0, Self::BINS_COUNT - 1)
-        };
-
-        for face in faces.iter() {
-            let triangle = Triangle(face.triangle);
-            let center = triangle.center();
-            bins[center_to_bin_index(center)].add(triangle);
-        }
-
-        // Pairs of (count, surface area)
-        let mut left = [(0, 0.0); Self::BINS_COUNT - 1];
-        let mut right = [(0, 0.0); Self::BINS_COUNT - 1];
-
-        // Compute values from left
-        let mut current_left_bound = Aabb::default();
-        let mut current_left_count = 0;
-
-        for i in 0..Self::BINS_COUNT - 1 {
-            current_left_count += bins[i].count;
-
-            if bins[i].count > 0 {
-                current_left_bound = current_left_bound.merge(bins[i].aabb);
-            }
-
-            left[i] = (
-                current_left_count,
-                if current_left_count > 0 {
-                    current_left_bound.surface_area()
-                } else {
-                    0.0
-                },
-            );
-        }
-
-        // Compute values from right
-        let mut current_right_bound = Aabb::default();
-        let mut current_right_count = 0;
-
-        for i in (0..Self::BINS_COUNT - 1).rev() {
-            current_right_count += bins[i + 1].count;
-
-            if bins[i + 1].count > 0 {
-                current_right_bound = current_right_bound.merge(bins[i + 1].aabb);
-            }
-
-            right[i] = (
-                current_right_count,
-                if current_right_count > 0 {
-                    current_right_bound.surface_area()
-                } else {
-                    0.0
-                },
-            );
-        }
-
-        // Find the best split index
-        let (mut min_cost, mut best_index) = (f32::MAX, 0);
-        for i in 0..Self::BINS_COUNT - 1 {
-            let cost = left[i].0 as f32 * left[i].1 + right[i].0 as f32 * right[i].1;
-
-            if cost < min_cost {
-                min_cost = cost;
-                best_index = i;
-            }
-        }
-
-        let (left_faces, right_faces): (Vec<_>, Vec<_>) = faces
-            .into_iter()
-            .partition(|face| center_to_bin_index(Triangle(face.triangle).center()) <= best_index);
-
-        if left_faces.is_empty() || right_faces.is_empty() {
-            let mut all_faces = left_faces;
-            all_faces.extend(right_faces);
-            return BvhNode::Leaf {
-                faces: all_faces,
+        if range.length() < 1e-6 {
+            return Self::Leaf {
+                faces: faces.to_vec(),
                 bounds,
             };
         }
 
-        let left = Box::new(BvhNode::build(left_faces));
-        let right = Box::new(BvhNode::build(right_faces));
+        let axes = [
+            (Axis::X, range.x, centers_bounds.min.x),
+            (Axis::Y, range.y, centers_bounds.min.y),
+            (Axis::Z, range.z, centers_bounds.min.z),
+        ];
 
-        BvhNode::Inner {
+        let mut best_cost = f32::MAX;
+        let mut best_axis = Axis::X;
+        let mut best_split_pos = 0.0;
+
+        for (axis, axis_len, axis_start) in axes {
+            if axis_len < 1e-6 {
+                continue;
+            }
+
+            let mut bins = [Bin::default(); Self::BINS_COUNT];
+            let bin_width = axis_len / Self::BINS_COUNT as f32;
+
+            for face in faces.iter() {
+                let triangle = Triangle(face.triangle);
+                let center = triangle.center();
+                let pos = match axis {
+                    Axis::X => center.x,
+                    Axis::Y => center.y,
+                    Axis::Z => center.z,
+                };
+                let bin_idx = (((pos - axis_start) / bin_width).floor() as usize)
+                    .clamp(0, Self::BINS_COUNT - 1);
+                bins[bin_idx].add(triangle);
+            }
+
+            let mut left = [(0, 0.0); Self::BINS_COUNT - 1];
+            let mut right = [(0, 0.0); Self::BINS_COUNT - 1];
+
+            let mut left_box = Aabb::default();
+            let mut left_count = 0;
+            for i in 0..Self::BINS_COUNT - 1 {
+                left_count += bins[i].count;
+                if bins[i].count > 0 {
+                    left_box = left_box.merge(bins[i].aabb);
+                }
+                left[i] = (
+                    left_count,
+                    if left_count > 0 {
+                        left_box.surface_area()
+                    } else {
+                        0.0
+                    },
+                );
+            }
+
+            let mut right_box = Aabb::default();
+            let mut right_count = 0;
+            for i in (0..Self::BINS_COUNT - 1).rev() {
+                right_count += bins[i + 1].count;
+                if bins[i + 1].count > 0 {
+                    right_box = right_box.merge(bins[i + 1].aabb);
+                }
+                right[i] = (
+                    right_count,
+                    if right_count > 0 {
+                        right_box.surface_area()
+                    } else {
+                        0.0
+                    },
+                );
+            }
+
+            for i in 0..Self::BINS_COUNT - 1 {
+                let cost = left[i].0 as f32 * left[i].1 + right[i].0 as f32 * right[i].1;
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_axis = axis;
+                    best_split_pos = axis_start + (i + 1) as f32 * bin_width;
+                }
+            }
+        }
+
+        let leaf_cost = faces.len() as f32 * bounds.surface_area();
+        if best_cost >= leaf_cost {
+            return Self::Leaf {
+                faces: faces.to_vec(),
+                bounds,
+            };
+        }
+
+        // Partition slice in-place
+        let mut mid = 0;
+        for i in 0..faces.len() {
+            let center = Triangle(faces[i].triangle).center();
+            let pos = match best_axis {
+                Axis::X => center.x,
+                Axis::Y => center.y,
+                Axis::Z => center.z,
+            };
+            if pos < best_split_pos {
+                faces.swap(i, mid);
+                mid += 1;
+            }
+        }
+
+        if mid == 0 || mid == faces.len() {
+            return Self::Leaf {
+                faces: faces.to_vec(),
+                bounds,
+            };
+        }
+
+        let (left_slice, right_slice) = faces.split_at_mut(mid);
+        let left = Box::new(Self::build_slice(left_slice));
+        let right = Box::new(Self::build_slice(right_slice));
+
+        Self::Inner {
             left,
             right,
             bounds,
@@ -223,6 +236,7 @@ impl BvhNode {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
 enum Axis {
     X,
     Y,

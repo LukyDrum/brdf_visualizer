@@ -43,56 +43,23 @@ fn lookup_brdf_val(theta_i: f32, phi_i: f32, theta_v: f32, phi_v: f32) -> vec3<f
     let ti_deg = theta_i * RAD_TO_DEG;
     let tv_deg = theta_v * RAD_TO_DEG;
 
-    let pi_raw = phi_i * RAD_TO_DEG;
-    let pv_raw = phi_v * RAD_TO_DEG;
-    let pi_deg = pi_raw - 360.0 * floor(pi_raw / 360.0);
-    let pv_deg = pv_raw - 360.0 * floor(pv_raw / 360.0);
-
     let iti0 = min(u32(floor(ti_deg / BRDF_STEP_T)), BRDF_NTI - 2u);
     let iti1 = iti0 + 1u;
     let t_ti = clamp((ti_deg - f32(iti0) * BRDF_STEP_T) / BRDF_STEP_T, 0.0, 1.0);
-    let wti = vec2<f32>(1.0 - t_ti, t_ti);
 
     let itv0 = min(u32(floor(tv_deg / BRDF_STEP_T)), BRDF_NTV - 2u);
     let itv1 = itv0 + 1u;
     let t_tv = clamp((tv_deg - f32(itv0) * BRDF_STEP_T) / BRDF_STEP_T, 0.0, 1.0);
-    let wtv = vec2<f32>(1.0 - t_tv, t_tv);
 
-    let ipi0 = u32(floor(pi_deg / BRDF_STEP_P)) % BRDF_NPI;
-    let ipi1 = (ipi0 + 1u) % BRDF_NPI;
-    let t_pi = fract(pi_deg / BRDF_STEP_P);
-    let wpi = vec2<f32>(1.0 - t_pi, t_pi);
+    // AddressMode::Repeat wraps [0, 360) seamlessly; +0.5/48 aligns to texel centers
+    let uv = vec2<f32>(phi_v, phi_i) * (RAD_TO_DEG / 360.0) + (0.5 / f32(BRDF_NPV));
 
-    let ipv0 = u32(floor(pv_deg / BRDF_STEP_P)) % BRDF_NPV;
-    let ipv1 = (ipv0 + 1u) % BRDF_NPV;
-    let t_pv = fract(pv_deg / BRDF_STEP_P);
-    let wpv = vec2<f32>(1.0 - t_pv, t_pv);
+    let s00 = textureSampleLevel(brdf_tex, brdf_sampler, uv, i32(iti0 * BRDF_NTV + itv0), 0.0).rgb;
+    let s01 = textureSampleLevel(brdf_tex, brdf_sampler, uv, i32(iti0 * BRDF_NTV + itv1), 0.0).rgb;
+    let s10 = textureSampleLevel(brdf_tex, brdf_sampler, uv, i32(iti1 * BRDF_NTV + itv0), 0.0).rgb;
+    let s11 = textureSampleLevel(brdf_tex, brdf_sampler, uv, i32(iti1 * BRDF_NTV + itv1), 0.0).rgb;
 
-    let iti = array<u32, 2>(iti0, iti1);
-    let itv = array<u32, 2>(itv0, itv1);
-    let ipi = array<u32, 2>(ipi0, ipi1);
-    let ipv = array<u32, 2>(ipv0, ipv1);
-
-    var rgb = vec3<f32>(0.0);
-
-    for (var i = 0u; i < 2u; i++) {
-        for (var j = 0u; j < 2u; j++) {
-            for (var k = 0u; k < 2u; k++) {
-                for (var l = 0u; l < 2u; l++) {
-                    let weight = wti[i] * wtv[j] * wpi[k] * wpv[l];
-                    let idx = BRDF_NC * (BRDF_NPI * iti[i] + ipi[k])
-                            + (BRDF_NPV * itv[j] + ipv[l]);
-
-                    let sample_rgb = vec3<f32>(
-                        brdf_data[idx],
-                        brdf_data[idx + BRDF_PLANE_STRIDE],
-                        brdf_data[idx + 2u * BRDF_PLANE_STRIDE],
-                    );
-                    rgb += sample_rgb * weight;
-                }
-            }
-        }
-    }
+    let rgb = mix(mix(s00, s01, t_tv), mix(s10, s11, t_tv), t_ti);
 
     return max(rgb, vec3<f32>(0.0));
 }

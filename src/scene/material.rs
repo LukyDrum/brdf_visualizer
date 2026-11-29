@@ -1,5 +1,11 @@
 pub const UNNAMED_MATERIAL: &str = "unnamed";
 
+pub const BRDF_NTI: usize = 6;
+pub const BRDF_NTV: usize = 6;
+pub const BRDF_NPI: usize = 48;
+pub const BRDF_NPV: usize = 48;
+pub const BRDF_LAYERS: usize = BRDF_NTI * BRDF_NTV;
+
 #[derive(Clone, Debug)]
 pub struct Material {
     /// Name of the material.
@@ -16,14 +22,14 @@ impl Default for Material {
 }
 
 #[derive(Clone, Debug)]
-pub struct BrdfMaterial(Vec<f32>);
+pub struct BrdfMaterial(Vec<[u16; 4]>);
 
 impl BrdfMaterial {
-    pub fn new(data: Vec<f32>) -> Self {
-        Self(data)
+    pub fn new(texels: Vec<[u16; 4]>) -> Self {
+        Self(texels)
     }
 
-    pub fn raw_data(&self) -> &[f32] {
+    pub fn texels(&self) -> &[[u16; 4]] {
         &self.0
     }
 }

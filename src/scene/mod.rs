@@ -1,14 +1,16 @@
+mod bvh;
 mod camera;
 mod face;
 mod material;
 mod orbiter;
-mod bvh;
 
+pub use bvh::{BvhNode, GpuBvhNode};
 pub use camera::{Camera, OrbitCamera};
 pub use face::Face;
-pub use material::{BrdfMaterial, Material, UNNAMED_MATERIAL};
+pub use material::{
+    BRDF_LAYERS, BRDF_NPI, BRDF_NPV, BRDF_NTI, BRDF_NTV, BrdfMaterial, Material, UNNAMED_MATERIAL,
+};
 pub use orbiter::Orbiter;
-pub use bvh::{BvhNode, GpuBvhNode};
 
 use crate::math::Vec4;
 

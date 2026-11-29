@@ -7,7 +7,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 use crate::{
     core::{CameraUniform, load_wgsl_shader},
     math::Vec4,
-    scene::{Camera, Scene},
+    scene::{BRDF_LAYERS, BRDF_NPI, BRDF_NPV, Camera, Scene},
 };
 
 const COMPUTE_PIPELINE_OVERRIDE_CONSTANTS: [(&str, f64); 2] = [("wg_x", 8.0), ("wg_y", 8.0)];
@@ -21,7 +21,8 @@ pub struct RendererState {
     camera_buffer: wgpu::Buffer,
     faces_buffer: wgpu::Buffer,
     accum_buffer: wgpu::Buffer,
-    brdf_buffer: wgpu::Buffer,
+    brdf_view: wgpu::TextureView,
+    brdf_sampler: wgpu::Sampler,
     bvh_buffer: wgpu::Buffer,
 }
 
@@ -106,10 +107,68 @@ impl GpuState {
             usage: wgpu::BufferUsages::STORAGE,
         });
 
-        let brdf_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("BRDF Buffer"),
-            contents: bytemuck::cast_slice(scene.brdf_material.raw_data()),
-            usage: wgpu::BufferUsages::STORAGE,
+        let brdf_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("BRDF Texture Array"),
+            size: wgpu::Extent3d {
+                width: BRDF_NPV as u32,
+                height: BRDF_NPI as u32,
+                depth_or_array_layers: BRDF_LAYERS as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        // Pad 48 * 8 = 384 bytes/row to 512 bytes (WebGPU requires 256-byte row alignment)
+        let unpadded_row_bytes = BRDF_NPV * 8;
+        let padded_row_bytes =
+            unpadded_row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let total_rows = BRDF_LAYERS * BRDF_NPI;
+        let mut padded_data = vec![0u8; total_rows * padded_row_bytes];
+        let raw_bytes: &[u8] = bytemuck::cast_slice(scene.brdf_material.texels());
+        for row in 0..total_rows {
+            let src = &raw_bytes[row * unpadded_row_bytes..(row + 1) * unpadded_row_bytes];
+            let dst = &mut padded_data
+                [row * padded_row_bytes..row * padded_row_bytes + unpadded_row_bytes];
+            dst.copy_from_slice(src);
+        }
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &brdf_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &padded_data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row_bytes as u32),
+                rows_per_image: Some(BRDF_NPI as u32),
+            },
+            wgpu::Extent3d {
+                width: BRDF_NPV as u32,
+                height: BRDF_NPI as u32,
+                depth_or_array_layers: BRDF_LAYERS as u32,
+            },
+        );
+
+        let brdf_view = brdf_texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+
+        let brdf_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("BRDF Sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
 
         let bvh_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -174,15 +233,21 @@ impl GpuState {
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
                     visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
                     },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -215,7 +280,8 @@ impl GpuState {
             &rt_data_buffer,
             &camera_buffer,
             &faces_buffer,
-            &brdf_buffer,
+            &brdf_view,
+            &brdf_sampler,
             &bvh_buffer,
             surface_config.width,
             surface_config.height,
@@ -296,7 +362,8 @@ impl GpuState {
                 camera_buffer,
                 faces_buffer,
                 accum_buffer,
-                brdf_buffer,
+                brdf_view,
+                brdf_sampler,
                 bvh_buffer,
             },
         }
@@ -309,7 +376,8 @@ impl GpuState {
         rt_data_uniform_buffer: &wgpu::Buffer,
         camera_uniform_buffer: &wgpu::Buffer,
         triangles_buffer: &wgpu::Buffer,
-        brdf_buffer: &wgpu::Buffer,
+        brdf_view: &wgpu::TextureView,
+        brdf_sampler: &wgpu::Sampler,
         bvh_buffer: &wgpu::Buffer,
         width: u32,
         height: u32,
@@ -363,10 +431,14 @@ impl GpuState {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: brdf_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(brdf_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
+                    resource: wgpu::BindingResource::Sampler(brdf_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
                     resource: bvh_buffer.as_entire_binding(),
                 },
             ],
@@ -399,7 +471,8 @@ impl GpuState {
             &self.renderer.rt_data_buffer,
             &self.renderer.camera_buffer,
             &self.renderer.faces_buffer,
-            &self.renderer.brdf_buffer,
+            &self.renderer.brdf_view,
+            &self.renderer.brdf_sampler,
             &self.renderer.bvh_buffer,
             new_size.width,
             new_size.height,
@@ -434,6 +507,8 @@ impl GpuState {
             | wgpu::CurrentSurfaceTexture::Validation => return,
         };
 
+        let stride = if self.frame == 0 { 1 } else { TILE_STRIDE };
+
         let rt_data = RtDataUniform {
             resolution: [
                 self.surface_config.width as f32,
@@ -442,7 +517,7 @@ impl GpuState {
             time: self.start_time.elapsed().as_secs_f32(),
             frame: self.frame,
             light_position: self.renderer.light_position.raw_vec3(),
-            stride: TILE_STRIDE,
+            stride,
         };
         let camera_uniform = CameraUniform::from_camera(
             self.renderer.camera,
@@ -478,14 +553,8 @@ impl GpuState {
             let wg_x = COMPUTE_PIPELINE_OVERRIDE_CONSTANTS[0].1 as u32;
             let wg_y = COMPUTE_PIPELINE_OVERRIDE_CONSTANTS[1].1 as u32;
             cpass.dispatch_workgroups(
-                self.surface_config
-                    .width
-                    .div_ceil(TILE_STRIDE)
-                    .div_ceil(wg_x),
-                self.surface_config
-                    .height
-                    .div_ceil(TILE_STRIDE)
-                    .div_ceil(wg_y),
+                self.surface_config.width.div_ceil(stride).div_ceil(wg_x),
+                self.surface_config.height.div_ceil(stride).div_ceil(wg_y),
                 1,
             );
         }

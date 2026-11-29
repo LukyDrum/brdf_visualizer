@@ -29,13 +29,14 @@ struct BvhNode {
 @group(0) @binding(2) var output_tex: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(3) var<storage, read> faces: array<Face>;
 @group(0) @binding(4) var<storage, read_write> accum_buffer: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read> brdf_data: array<f32>;
-@group(0) @binding(6) var<storage, read> bvh_nodes: array<BvhNode>;
+@group(0) @binding(5) var brdf_tex: texture_2d_array<f32>;
+@group(0) @binding(6) var brdf_sampler: sampler;
+@group(0) @binding(7) var<storage, read> bvh_nodes: array<BvhNode>;
 
 override wg_x: u32 = 8u;
 override wg_y: u32 = 8u;
 
-const MAX_BOUNCES: u32 = 3u;
+const MAX_BOUNCES: u32 = 5u;
 const SKY_COLOR: vec3<f32> = vec3<f32>(0.08, 0.10, 0.15);
 const LIGHT_INTENSITY: vec3<f32> = vec3<f32>(2.0);
 
@@ -120,7 +121,6 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
     var ray = initial_ray;
     var radiance = vec3<f32>(0.0);
     var throughput = vec3<f32>(1.0);
-    let face_count = arrayLength(&faces);
 
     for (var bounce = 0u; bounce < MAX_BOUNCES; bounce++) {
         var closest_face_index = 0u;
@@ -132,6 +132,7 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
             break;
         }
 
+        let hit_point = ray.origin + ray.direction * closest_hit.distance;
         let face = faces[closest_face_index];
         var hit_normal = interpolated_normal(face, closest_hit.weights);
         if dot(hit_normal, ray.direction) > 0.0 {
@@ -141,14 +142,14 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
         // Offset ray origins to avoid self-intersection
         let geom_normal = normalize(cross(face.v1.xyz - face.v0.xyz, face.v2.xyz - face.v0.xyz));
         let face_forward_geom = select(-geom_normal, geom_normal, dot(geom_normal, hit_normal) > 0.0);
-        let safe_origin = closest_hit.point + face_forward_geom * 1e-4;
+        let safe_origin = hit_point + face_forward_geom * 1e-4;
 
         let view_dir = -ray.direction;
         let frame = make_tangent_frame(hit_normal, vec3<f32>(1.0, 0.0, 0.0));
         let sph_v = dir_to_spherical(view_dir, frame);
 
         // Direct light
-        let to_light = rt_data.light_position - closest_hit.point;
+        let to_light = rt_data.light_position - hit_point;
         let light_dist = length(to_light);
         let to_light_dir = to_light / light_dist;
         let cos_theta_l = dot(to_light_dir, hit_normal);
@@ -196,13 +197,13 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
 
 fn is_occluded(origin: vec3<f32>, dir: vec3<f32>, max_dist: f32) -> bool {
     let shadow_ray = Ray(origin, dir);
-    let face_count = arrayLength(&faces);
-    for (var i = 0u; i < face_count; i++) {
-        let hit = ray_face_hit(shadow_ray, faces[i]);
-        if hit.is_hit && hit.distance > 1e-4 && hit.distance < max_dist {
-            return true;
-        }
+    var out_face_index = 0u;
+    let hit = trace_bvh(shadow_ray, &out_face_index);
+
+    if hit.is_hit && hit.distance > 1e-4 && hit.distance < max_dist {
+        return true;
     }
+
     return false;
 }
 
@@ -230,7 +231,8 @@ fn intersect_aabb(ray_origin: vec3<f32>, inv_dir: vec3<f32>, bmin: vec3<f32>, bm
 
 fn trace_bvh(ray: Ray, out_face_idx: ptr<function, u32>) -> RayFaceHit {
     var closest_hit = NO_RAY_HIT;
-    let inv_dir = 1.0 / ray.direction;
+    let safe_dir = select(ray.direction, vec3<f32>(1e-8), abs(ray.direction) < vec3<f32>(1e-8));
+    let inv_dir = 1.0 / safe_dir;
 
     var stack: array<u32, 32>;
     var stack_ptr = 0u;
@@ -279,7 +281,7 @@ fn trace_bvh(ray: Ray, out_face_idx: ptr<function, u32>) -> RayFaceHit {
                 node_idx = stack[stack_ptr];
             } else {
                 node_idx = near_idx;
-                if dist_far < closest_hit.distance {
+                if dist_far < closest_hit.distance && stack_ptr < 32u {
                     stack[stack_ptr] = far_idx;
                     stack_ptr += 1u;
                 }

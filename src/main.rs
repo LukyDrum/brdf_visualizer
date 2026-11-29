@@ -1,7 +1,10 @@
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::{
-    app::App, loader::{BrdfLoader, ObjLoader}, math::Vec4, scene::{BvhNode, OrbitCamera, Scene},
+    app::App,
+    loader::{BrdfLoader, ObjLoader},
+    math::Vec4,
+    scene::{BvhNode, OrbitCamera, Scene},
 };
 
 mod app;
