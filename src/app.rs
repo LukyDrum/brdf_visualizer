@@ -11,7 +11,7 @@ use winit::{
 
 use crate::{core::GpuState, scene::Scene};
 
-const ROTATION_DELTA_RAD: f32 = 360f32.to_radians();
+const ROTATION_DELTA_RAD: f32 = 90f32.to_radians();
 
 pub struct App {
     state: Option<GpuState>,

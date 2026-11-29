@@ -58,24 +58,17 @@ impl ObjLoader {
 
         let base_path = base_path.into();
 
-        let mut materials = HashMap::new();
         let mut vertices = Vec::new();
         let mut normals = Vec::new();
         let mut textures: Vec<(f32, f32)> = Vec::new();
         let mut faces = Vec::new();
 
-        let mut used_material = String::new();
         let mut current_smoothing_group = 0;
 
         for KeyArgs { key, args } in all_key_args {
             match key {
-                MATERIAL_LIB_KEY => {
-                    let mtl_file = args[0];
-                    let mtl_file = base_path.join(mtl_file);
-                    materials = HashMap::from([(UNNAMED_MATERIAL.to_owned(), Material::default())]);
-                }
-                USE_MATERIAL_KEY => {
-                    used_material = args[0].to_owned();
+                MATERIAL_LIB_KEY | USE_MATERIAL_KEY => {
+                    // Lets ignore the materials here
                 }
                 VERTEX_KEY => {
                     let x = parse_f32(args[0])?;
@@ -122,10 +115,6 @@ impl ObjLoader {
                         Either::Left((triangle, uvs, vertex_normals)) => {
                             // If normal was provided by `vn`, use it. Otherwise calculate it.
                             let normal = triangle_normal(triangle);
-                            let material = materials
-                                .get(&used_material)
-                                .ok_or(LoaderError::NonExistantMaterial)?
-                                .clone();
 
                             let tangent = uvs
                                 .as_ref()
@@ -148,11 +137,6 @@ impl ObjLoader {
                         )) => {
                             let normal_1 = triangle_normal(first_tri);
                             let normal_2 = triangle_normal(second_tri);
-
-                            let material = materials
-                                .get(&used_material)
-                                .ok_or(LoaderError::NonExistantMaterial)?
-                                .clone();
 
                             let tangent_1 = uvs_1
                                 .as_ref()
