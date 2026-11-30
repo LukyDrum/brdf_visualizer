@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 bytemuck = "1.25.2"
 crossterm = "0.29.0"
+nokhwa = { version = "0.10.11", features = ["input-native"] }
+ort = "2.0.0-rc.15"
 pollster = "1.0.3"
 ratatui = "0.30.2"
 wgpu = "30.0.2"

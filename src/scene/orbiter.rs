@@ -32,6 +32,7 @@ impl Orbiter {
     }
 
     /// Orbits around the target. Clamps pitch to avoid gimbal lock at the poles.
+    /// Expects values in radians.
     pub fn rotate(&mut self, delta_yaw: f32, delta_pitch: f32) {
         self.yaw += delta_yaw;
         self.pitch = (self.pitch + delta_pitch).clamp(-FRAC_PI_2 + 0.001, FRAC_PI_2 - 0.001);

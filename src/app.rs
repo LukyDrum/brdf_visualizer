@@ -15,9 +15,10 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{core::GpuState, scene::Scene};
+use crate::{core::GpuState, math::Vec4, scene::Scene};
 
 const ROTATION_DELTA_RAD: f32 = 90f32.to_radians();
+const PARALLAX_EFFECT: f32 = 5.0;
 
 pub enum AppEvent {
     SetBrdf {
@@ -25,6 +26,7 @@ pub enum AppEvent {
         material: crate::scene::BrdfMaterial,
     },
     Quit,
+    HeadPosition(Vec4),
 }
 
 pub struct App {
@@ -33,6 +35,7 @@ pub struct App {
     last_frame: Instant,
     pressed_keys: [bool; 4],
     shutdown: Arc<AtomicBool>,
+    head_origin: Option<Vec4>,
 }
 
 impl App {
@@ -43,6 +46,7 @@ impl App {
             last_frame: Instant::now(),
             pressed_keys: [false; 4],
             shutdown,
+            head_origin: None,
         }
     }
 }
@@ -112,6 +116,15 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Quit => {
                 self.shutdown.store(true, Ordering::Relaxed);
                 event_loop.exit();
+            }
+            AppEvent::HeadPosition(position) => {
+                let origin = self.head_origin.get_or_insert(position);
+                let offset = (position - *origin) * PARALLAX_EFFECT;
+
+                if let Some(state) = &mut self.state {
+                    state.set_head_offset(offset);
+                    state.window().request_redraw();
+                }
             }
         }
     }

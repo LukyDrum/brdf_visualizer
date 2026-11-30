@@ -15,6 +15,7 @@ use crate::{
 mod app;
 mod core;
 mod either;
+mod head_tracker;
 mod loader;
 mod math;
 mod scene;
@@ -41,14 +42,21 @@ fn main() {
     let shutdown = Arc::new(AtomicBool::new(false));
     let tui_handle = tui::spawn_tui(
         event_loop.create_proxy(),
-        Arc::clone(&shutdown),
+        shutdown.clone(),
         "../BRDF/UTIA_BRDF_PG14_bin",
         "m072_fabric107",
     );
 
-    let mut app = App::new(scene, Arc::clone(&shutdown));
+    let tracker_handle = head_tracker::spawn_head_tracker(
+        event_loop.create_proxy(),
+        shutdown.clone(),
+        "./assets/ultraface-rfb-320.onnx",
+    );
+
+    let mut app = App::new(scene, shutdown.clone());
     event_loop.run_app(&mut app).unwrap();
 
     shutdown.store(true, Ordering::Relaxed);
     let _ = tui_handle.join();
+    let _ = tracker_handle.join();
 }

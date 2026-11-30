@@ -11,11 +11,13 @@ use crate::{
 };
 
 const COMPUTE_PIPELINE_OVERRIDE_CONSTANTS: [(&str, f64); 2] = [("wg_x", 8.0), ("wg_y", 8.0)];
-const TILE_STRIDE: u32 = 2;
+const TILE_STRIDE: u32 = 1;
 
 pub struct RendererState {
     camera: Camera,
     light_position: Vec4,
+    head_offset: Vec4,
+    screen_distance: f32,
 
     rt_data_buffer: wgpu::Buffer,
     camera_buffer: wgpu::Buffer,
@@ -93,11 +95,15 @@ impl GpuState {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let screen_distance = scene.orbit_camera.radius;
+
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Camera Uniform Buffer"),
             contents: bytemuck::bytes_of(&CameraUniform::from_camera(
                 scene.orbit_camera.camera(),
                 (surface_config.width, surface_config.height),
+                Vec4::ZERO,
+                screen_distance,
             )),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -358,6 +364,8 @@ impl GpuState {
             renderer: RendererState {
                 camera: scene.orbit_camera.camera(),
                 light_position: scene.light,
+                head_offset: Vec4::ZERO,
+                screen_distance,
 
                 rt_data_buffer,
                 camera_buffer,
@@ -492,6 +500,7 @@ impl GpuState {
 
     pub fn update_from_scene(&mut self, scene: &Scene) {
         self.renderer.camera = scene.orbit_camera.camera();
+        self.renderer.screen_distance = scene.orbit_camera.radius;
         self.renderer.light_position = scene.light;
         self.reset_accumulation();
     }
@@ -524,6 +533,8 @@ impl GpuState {
         let camera_uniform = CameraUniform::from_camera(
             self.renderer.camera,
             (self.surface_config.width, self.surface_config.height),
+            self.renderer.head_offset,
+            self.renderer.screen_distance,
         );
 
         self.queue.write_buffer(
@@ -630,6 +641,11 @@ impl GpuState {
 
     pub fn update_brdf(&mut self, brdf: &BrdfMaterial) {
         Self::upload_brdf_texture(&self.queue, &self.renderer.brdf_texture, brdf);
+        self.reset_accumulation();
+    }
+
+    pub fn set_head_offset(&mut self, offset: Vec4) {
+        self.renderer.head_offset = offset;
         self.reset_accumulation();
     }
 }

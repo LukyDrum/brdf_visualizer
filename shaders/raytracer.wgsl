@@ -15,6 +15,7 @@ struct Camera {
     forward: vec4<f32>, // .w = half_height
     right: vec4<f32>,   // .w = aspect
     up: vec4<f32>,
+    head_offset: vec4<f32>, // .w = screen distance
 };
 
 struct BvhNode {
@@ -40,6 +41,7 @@ const MAX_BOUNCES: u32 = 5u;
 const SKY_COLOR: vec3<f32> = vec3<f32>(0.08, 0.10, 0.15);
 const LIGHT_INTENSITY: vec3<f32> = vec3<f32>(2.0);
 const LIGHT_RADIUS: f32 = 0.25;
+const PRIMARY_DIRECT_SAMPLES: u32 = 4u;
 
 const STRIDE_PATTERN_2 = array<u32, 4>(1, 2, 0, 3);
 const STRIDE_PATTERN_4 = array<u32, 16>(
@@ -107,11 +109,15 @@ fn generate_ray(pixel: vec2<u32>, resolution: vec2<f32>, jitter: vec2<f32>) -> R
 
     let half_height = camera.forward.w;
     let aspect = camera.right.w;
+    let distance = camera.head_offset.w;
+
+    let sx = ndc.x * aspect * half_height * distance;
+    let sy = ndc.y * half_height * distance;
 
     let dir = normalize(
-        camera.forward.xyz
-        + camera.right.xyz * (ndc.x * aspect * half_height)
-        + camera.up.xyz    * (ndc.y * half_height)
+        camera.forward.xyz * (distance + camera.head_offset.z)
+        + camera.right.xyz * (sx - camera.head_offset.x)
+        + camera.up.xyz * (sy - camera.head_offset.y)
     );
 
     return Ray(camera.position.xyz, dir);
@@ -149,21 +155,36 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
         let sph_v = dir_to_spherical(view_dir, frame);
 
         // Direct light
-        let light = sample_area_light(hit_point, rt_data.light_position, LIGHT_RADIUS, rng);
-        let cos_theta_l = dot(light.dir, hit_normal);
+        let direct_samples = select(1u, PRIMARY_DIRECT_SAMPLES, bounce == 0u);
+        var direct_sum = vec3<f32>(0.0);
 
-        if cos_theta_l > 0.0 && !is_occluded(safe_origin, light.dir, light.dist) {
-            let sph_l = dir_to_spherical(light.dir, frame);
-            let fr_direct = lookup_brdf_val(sph_l.x, sph_l.y, sph_v.x, sph_v.y);
-            let attenuation = LIGHT_INTENSITY / max(light.dist * light.dist, 0.25);
+        for (var s = 0u; s < direct_samples; s++) {
+            var u1 = rand_f32(rng);
+            var u2 = rand_f32(rng);
 
-            var direct = throughput * fr_direct * cos_theta_l * attenuation;
-            if bounce > 0u {
-                direct = min(direct, vec3<f32>(1.5)); // Suppress indirect fireflies
+            if bounce == 0u {
+                u1 = (f32(s & 1u) + u1) * 0.5;
+                u2 = (f32(s >> 1u) + u2) * 0.5;
             }
 
-            radiance += direct;
+            let light = sample_area_light(hit_point, rt_data.light_position, LIGHT_RADIUS, u1, u2);
+            let cos_theta_l = dot(light.dir, hit_normal);
+
+            if cos_theta_l > 0.0 && !is_occluded(safe_origin, light.dir, light.dist) {
+                let sph_l = dir_to_spherical(light.dir, frame);
+                let fr_direct = lookup_brdf_val(sph_l.x, sph_l.y, sph_v.x, sph_v.y);
+                let attenuation = LIGHT_INTENSITY / max(light.dist * light.dist, 0.25);
+
+                var direct = throughput * fr_direct * cos_theta_l * attenuation;
+                if bounce > 0u {
+                    direct = min(direct, vec3<f32>(1.5)); // Suppress indirect fireflies
+                }
+
+                direct_sum += direct;
+            }
         }
+
+        radiance += direct_sum / f32(direct_samples);
 
         // Choose random bounce in hemishpere
         let bounce_dir = sample_cosine_hemisphere(rand_f32(rng), rand_f32(rng), frame);
@@ -290,12 +311,13 @@ fn sample_area_light(
     hit_point: vec3<f32>,
     light_pos: vec3<f32>,
     radius: f32,
-    rng: ptr<function, u32>,
+    u1: f32,
+    u2: f32,
 ) -> LightSample {
     let to_center = light_pos - hit_point;
     let light_frame = make_tangent_frame(normalize(to_center), vec3<f32>(1.0, 0.0, 0.0));
-    let disk_r = radius * sqrt(rand_f32(rng));
-    let disk_phi = 2.0 * PI * rand_f32(rng);
+    let disk_r = radius * sqrt(u1);
+    let disk_phi = 2.0 * PI * u2;
     let sample_pos = light_pos
         + light_frame.t * (disk_r * cos(disk_phi))
         + light_frame.b * (disk_r * sin(disk_phi));
