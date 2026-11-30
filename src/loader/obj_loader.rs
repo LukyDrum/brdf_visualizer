@@ -120,14 +120,14 @@ impl ObjLoader {
                                 .as_ref()
                                 .map(|uvs| Self::calculate_tangent(triangle, uvs));
 
-                            let face = Face {
+                            let mut face = Face {
                                 triangle,
                                 normals: vertex_normals.unwrap_or([normal, normal, normal]),
-                                // uvs,
-                                // smooth_shading: current_smoothing_group > 0,
-                                // material,
-                                // tangent,
                             };
+
+                            if let Some(tangent) = tangent {
+                                face = face.with_packed_tangent(tangent);
+                            }
 
                             faces.push(face);
                         }
@@ -145,22 +145,21 @@ impl ObjLoader {
                                 .as_ref()
                                 .map(|uvs| Self::calculate_tangent(second_tri, uvs));
 
-                            let first_face = Face {
+                            let mut first_face = Face {
                                 triangle: first_tri,
                                 normals: vertex_normals_1.unwrap_or([normal_1, normal_1, normal_1]),
-                                // uvs: uvs_1,
-                                // smooth_shading: current_smoothing_group > 0,
-                                // material: material.clone(),
-                                // tangent: tangent_1,
                             };
-                            let second_face = Face {
+                            let mut second_face = Face {
                                 triangle: second_tri,
                                 normals: vertex_normals_2.unwrap_or([normal_2, normal_2, normal_2]),
-                                // uvs: uvs_2,
-                                // smooth_shading: current_smoothing_group > 0,
-                                // material,
-                                // tangent: tangent_2,
                             };
+
+                            if let Some(tangent) = tangent_1 {
+                                first_face = first_face.with_packed_tangent(tangent);
+                            }
+                            if let Some(tangent) = tangent_2 {
+                                second_face = second_face.with_packed_tangent(tangent);
+                            }
 
                             faces.push(first_face);
                             faces.push(second_face);
@@ -294,14 +293,24 @@ impl ObjLoader {
         let delta_uv1 = (uv1.0 - uv0.0, uv1.1 - uv0.1);
         let delta_uv2 = (uv2.0 - uv0.0, uv2.1 - uv0.1);
 
-        let f = 1.0 / (delta_uv1.0 * delta_uv2.1 - delta_uv2.0 * delta_uv1.1);
+        let det = delta_uv1.0 * delta_uv2.1 - delta_uv2.0 * delta_uv1.1;
+        if det < 1e-8 {
+            return Vec4::ZERO;
+        }
 
-        Vec4::vec3(
+        let f = 1.0 / det;
+
+        let tangent = Vec4::vec3(
             f * (delta_uv2.1 * edge1.x - delta_uv1.1 * edge2.x),
             f * (delta_uv2.1 * edge1.y - delta_uv1.1 * edge2.y),
             f * (delta_uv2.1 * edge1.z - delta_uv1.1 * edge2.z),
-        )
-        .normalized()
+        );
+
+        if tangent.square_length() < 1e-8 {
+            return Vec4::ZERO;
+        }
+
+        tangent.normalized()
     }
 }
 

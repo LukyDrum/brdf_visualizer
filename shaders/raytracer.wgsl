@@ -39,7 +39,7 @@ override wg_y: u32 = 8u;
 
 const MAX_BOUNCES: u32 = 5u;
 const SKY_COLOR: vec3<f32> = vec3<f32>(0.08, 0.10, 0.15);
-const LIGHT_INTENSITY: vec3<f32> = vec3<f32>(2.0);
+const LIGHT_INTENSITY: vec3<f32> = vec3<f32>(6.0);
 const LIGHT_RADIUS: f32 = 0.25;
 const PRIMARY_DIRECT_SAMPLES: u32 = 4u;
 
@@ -151,7 +151,8 @@ fn trace_path(initial_ray: Ray, rng: ptr<function, u32>) -> vec3<f32> {
         let safe_origin = hit_point + face_forward_geom * 1e-4;
 
         let view_dir = -ray.direction;
-        let frame = make_tangent_frame(hit_normal, vec3<f32>(1.0, 0.0, 0.0));
+        let tangent = get_packed_tangent(face);
+        let frame = make_tangent_frame(hit_normal, tangent);
         let sph_v = dir_to_spherical(view_dir, frame);
 
         // Direct light

@@ -75,3 +75,14 @@ fn interpolated_normal(face: Face, point_weights: vec2<f32>) -> vec3<f32> {
 
     return normalize(face.n0.xyz * w + face.n1.xyz * u + face.n2.xyz * v);
 }
+
+fn get_packed_tangent(face: Face) -> vec3<f32> {
+    let tangent = vec3<f32>(face.n0.w, face.n1.w, face.n2.w);
+
+    // Use hardcoded tangent for models missing texture mapping
+    if dot(tangent, tangent) < 1e-6 {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+
+    return tangent;
+}
