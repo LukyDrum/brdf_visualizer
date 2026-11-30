@@ -7,7 +7,7 @@ use winit::{dpi::PhysicalSize, window::Window};
 use crate::{
     core::{CameraUniform, load_wgsl_shader},
     math::Vec4,
-    scene::{BRDF_LAYERS, BRDF_NPI, BRDF_NPV, Camera, Scene},
+    scene::{BRDF_LAYERS, BRDF_NPI, BRDF_NPV, BrdfMaterial, Camera, Scene},
 };
 
 const COMPUTE_PIPELINE_OVERRIDE_CONSTANTS: [(&str, f64); 2] = [("wg_x", 8.0), ("wg_y", 8.0)];
@@ -21,6 +21,7 @@ pub struct RendererState {
     camera_buffer: wgpu::Buffer,
     faces_buffer: wgpu::Buffer,
     accum_buffer: wgpu::Buffer,
+    brdf_texture: wgpu::Texture,
     brdf_view: wgpu::TextureView,
     brdf_sampler: wgpu::Sampler,
     bvh_buffer: wgpu::Buffer,
@@ -362,6 +363,7 @@ impl GpuState {
                 camera_buffer,
                 faces_buffer,
                 accum_buffer,
+                brdf_texture,
                 brdf_view,
                 brdf_sampler,
                 bvh_buffer,
@@ -588,5 +590,46 @@ impl GpuState {
 
     pub fn window(&self) -> &Window {
         &self.window
+    }
+
+    fn upload_brdf_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, brdf: &BrdfMaterial) {
+        let unpadded_row_bytes = BRDF_NPV * 8;
+        let padded_row_bytes =
+            unpadded_row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let total_rows = BRDF_LAYERS * BRDF_NPI;
+        let mut padded_data = vec![0u8; total_rows * padded_row_bytes];
+        let raw_bytes: &[u8] = bytemuck::cast_slice(brdf.texels());
+
+        for row in 0..total_rows {
+            let src = &raw_bytes[row * unpadded_row_bytes..(row + 1) * unpadded_row_bytes];
+            let dst = &mut padded_data
+                [row * padded_row_bytes..row * padded_row_bytes + unpadded_row_bytes];
+            dst.copy_from_slice(src);
+        }
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &padded_data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row_bytes as u32),
+                rows_per_image: Some(BRDF_NPI as u32),
+            },
+            wgpu::Extent3d {
+                width: BRDF_NPV as u32,
+                height: BRDF_NPI as u32,
+                depth_or_array_layers: BRDF_LAYERS as u32,
+            },
+        );
+    }
+
+    pub fn update_brdf(&mut self, brdf: &BrdfMaterial) {
+        Self::upload_brdf_texture(&self.queue, &self.renderer.brdf_texture, brdf);
+        self.reset_accumulation();
     }
 }

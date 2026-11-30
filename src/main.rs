@@ -1,7 +1,12 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::{
-    app::App,
+    app::{App, AppEvent},
     loader::{BrdfLoader, ObjLoader},
     math::Vec4,
     scene::{BvhNode, OrbitCamera, Scene},
@@ -13,6 +18,7 @@ mod either;
 mod loader;
 mod math;
 mod scene;
+mod tui;
 
 fn main() {
     let faces =
@@ -29,9 +35,20 @@ fn main() {
             .expect("Failed to load BRDF material"),
     };
 
-    let mut app = App::new(scene);
-
-    let event_loop = EventLoop::new().unwrap();
+    let event_loop = EventLoop::<AppEvent>::with_user_event().build().unwrap();
     event_loop.set_control_flow(ControlFlow::Poll);
+
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let tui_handle = tui::spawn_tui(
+        event_loop.create_proxy(),
+        Arc::clone(&shutdown),
+        "../BRDF/UTIA_BRDF_PG14_bin",
+        "m072_fabric107",
+    );
+
+    let mut app = App::new(scene, Arc::clone(&shutdown));
     event_loop.run_app(&mut app).unwrap();
+
+    shutdown.store(true, Ordering::Relaxed);
+    let _ = tui_handle.join();
 }

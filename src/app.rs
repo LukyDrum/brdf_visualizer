@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use winit::{
     application::ApplicationHandler,
@@ -13,25 +19,35 @@ use crate::{core::GpuState, scene::Scene};
 
 const ROTATION_DELTA_RAD: f32 = 90f32.to_radians();
 
+pub enum AppEvent {
+    SetBrdf {
+        name: String,
+        material: crate::scene::BrdfMaterial,
+    },
+    Quit,
+}
+
 pub struct App {
     state: Option<GpuState>,
     scene: Scene,
     last_frame: Instant,
     pressed_keys: [bool; 4],
+    shutdown: Arc<AtomicBool>,
 }
 
 impl App {
-    pub fn new(scene: Scene) -> Self {
+    pub fn new(scene: Scene, shutdown: Arc<AtomicBool>) -> Self {
         Self {
             state: None,
             scene,
             last_frame: Instant::now(),
             pressed_keys: [false; 4],
+            shutdown,
         }
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_some() {
             return;
@@ -81,6 +97,22 @@ impl ApplicationHandler for App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::SetBrdf { name, material } => {
+                self.scene.brdf_material = material;
+                if let Some(state) = &mut self.state {
+                    state.update_brdf(&self.scene.brdf_material);
+                    state.window().request_redraw();
+                }
+            }
+            AppEvent::Quit => {
+                self.shutdown.store(true, Ordering::Relaxed);
+                event_loop.exit();
+            }
         }
     }
 }
